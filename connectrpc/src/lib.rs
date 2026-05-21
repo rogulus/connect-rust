@@ -446,3 +446,53 @@ macro_rules! include_generated {
         include!(concat!(env!("OUT_DIR"), "/", $file));
     };
 }
+
+/// Embed a serialized `FileDescriptorSet` written by
+/// `connectrpc_build::Config::file_descriptor_set_out` (the sibling
+/// builder method in the `connectrpc-build` crate).
+///
+/// Expands to a `&'static [u8]` reference suitable for handing to
+/// runtime tooling that consumes proto descriptors — most notably the
+/// [`connectrpc-reflection`](https://docs.rs/connectrpc-reflection) crate's
+/// `register_encoded_file_descriptor_set` builder method. The argument
+/// must match the `name` passed to `file_descriptor_set_out(...)` in
+/// `build.rs`.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// // build.rs
+/// connectrpc_build::Config::new()
+///     .files(&["proto/my_service.proto"])
+///     .includes(&["proto/"])
+///     .file_descriptor_set_out("my_service.fds.bin")
+///     .compile()
+///     .unwrap();
+/// ```
+///
+/// ```rust,ignore
+/// // src/main.rs
+/// const FDS: &[u8] =
+///     connectrpc::include_file_descriptor_set!("my_service.fds.bin");
+/// ```
+///
+/// # Notes
+///
+/// This macro is only valid in the `build.rs` / `$OUT_DIR` workflow.
+/// If `Config::out_dir` was used to redirect output away from
+/// `$OUT_DIR`, use [`include_bytes!`] with an explicit path instead.
+///
+/// # Compile errors
+///
+/// This macro produces a compile error (not a runtime panic) if:
+///
+/// - `OUT_DIR` is unset — the crate is not being built by Cargo.
+/// - The named file does not exist — `Config::file_descriptor_set_out`
+///   was not called in `build.rs`, or the filename does not match what
+///   was passed there.
+#[macro_export]
+macro_rules! include_file_descriptor_set {
+    ($file:literal) => {
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $file))
+    };
+}

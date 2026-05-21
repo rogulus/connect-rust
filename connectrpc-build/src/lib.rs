@@ -62,6 +62,7 @@ pub struct Config {
     out_dir: Option<PathBuf>,
     descriptor_source: DescriptorSource,
     include_file: Option<String>,
+    file_descriptor_set_out: Option<String>,
     emit_rerun_directives: bool,
     options: Options,
 }
@@ -75,6 +76,7 @@ impl Config {
             out_dir: None,
             descriptor_source: DescriptorSource::default(),
             include_file: None,
+            file_descriptor_set_out: None,
             emit_rerun_directives: true,
             options: Options::default(),
         }
@@ -236,6 +238,51 @@ impl Config {
         self
     }
 
+    /// Write the serialized `FileDescriptorSet` to `$OUT_DIR/<name>`
+    /// alongside the generated Rust.
+    ///
+    /// Named with `_out` to distinguish from
+    /// [`descriptor_set`](Self::descriptor_set), which goes the other
+    /// way (reads a precompiled FDS in as the codegen *input*). This
+    /// method is purely an *output* affordance.
+    ///
+    /// The descriptor set is the same one
+    /// [`connectrpc-codegen`](https://docs.rs/connectrpc-codegen) consumed
+    /// to produce the Rust output, including all transitive imports
+    /// (`--include_imports` for protoc, `--as-file-descriptor-set` for
+    /// buf). It is the canonical input to runtime tooling that needs
+    /// proto reflection — most notably the
+    /// [`connectrpc-reflection`](https://docs.rs/connectrpc-reflection)
+    /// crate, which serves the bytes back to clients of the
+    /// `grpc.reflection.v1.ServerReflection` service.
+    ///
+    /// Pair with `connectrpc::include_file_descriptor_set!` (the
+    /// sibling macro in the `connectrpc` crate) to embed the bytes
+    /// into the binary at compile time:
+    ///
+    /// ```rust,ignore
+    /// // build.rs
+    /// connectrpc_build::Config::new()
+    ///     .files(&["proto/my_service.proto"])
+    ///     .includes(&["proto/"])
+    ///     .include_file("_connectrpc.rs")
+    ///     .file_descriptor_set_out("my_service.fds.bin")
+    ///     .compile()?;
+    ///
+    /// // src/lib.rs
+    /// const FDS: &[u8] =
+    ///     connectrpc::include_file_descriptor_set!("my_service.fds.bin");
+    /// ```
+    ///
+    /// `name` is interpreted relative to `out_dir` (which defaults to
+    /// `$OUT_DIR`). Nested paths like `"reflection/foo.fds.bin"` are
+    /// allowed; parent directories are created as needed.
+    #[must_use]
+    pub fn file_descriptor_set_out(mut self, name: impl Into<String>) -> Self {
+        self.file_descriptor_set_out = Some(name.into());
+        self
+    }
+
     /// Run code generation and write output files.
     ///
     /// # Errors
@@ -322,6 +369,22 @@ impl Config {
             let include_src = generate_include_file(&entries, relative_includes);
             let include_path = out_dir.join(include_name);
             write_if_changed(&include_path, include_src.as_bytes())?;
+        }
+
+        // 5b. Optionally persist the FileDescriptorSet bytes for the
+        //     `connectrpc-reflection` workflow. The bytes are already in
+        //     `descriptor_bytes`; just write them to the requested path.
+        if let Some(ref fds_name) = self.file_descriptor_set_out {
+            let fds_path = out_dir.join(fds_name);
+            if let Some(parent) = fds_path.parent() {
+                std::fs::create_dir_all(parent).with_context(|| {
+                    format!(
+                        "failed to create parent directory for descriptor set '{}'",
+                        fds_path.display()
+                    )
+                })?;
+            }
+            write_if_changed(&fds_path, &descriptor_bytes)?;
         }
 
         // 6. Cargo re-run triggers. Skipped entirely for non-Cargo callers.
@@ -669,6 +732,57 @@ mod tests {
             Config::new().descriptor_set("x.bin").descriptor_source,
             DescriptorSource::Precompiled(_)
         ));
+    }
+
+    #[test]
+    fn config_file_descriptor_set_default_off() {
+        assert!(Config::new().file_descriptor_set_out.is_none());
+    }
+
+    #[test]
+    fn config_file_descriptor_set_setter() {
+        let cfg = Config::new().file_descriptor_set_out("foo.fds.bin");
+        assert_eq!(cfg.file_descriptor_set_out.as_deref(), Some("foo.fds.bin"));
+    }
+
+    /// `file_descriptor_set` writes the same bytes `compile()` consumed,
+    /// at `out_dir/<name>`. We use the precompiled-input mode so the
+    /// test doesn't depend on protoc/buf; the round-trip semantics are
+    /// the same for all three sources.
+    #[test]
+    fn compile_writes_file_descriptor_set() {
+        let fixture = format!("{}/tests/fixtures/echo.fds.bin", env!("CARGO_MANIFEST_DIR"));
+        let original = std::fs::read(&fixture).unwrap();
+        let out = tempfile::tempdir().unwrap();
+
+        Config::new()
+            .descriptor_set(&fixture)
+            .files(&["echo.proto"])
+            .out_dir(out.path())
+            .file_descriptor_set_out("echo.fds.bin")
+            .compile()
+            .unwrap();
+
+        let written = std::fs::read(out.path().join("echo.fds.bin")).unwrap();
+        assert_eq!(written, original, "emitted descriptor set must match input");
+    }
+
+    /// Nested paths in `file_descriptor_set` should land at the right
+    /// place with intermediate directories created.
+    #[test]
+    fn compile_creates_parent_dirs_for_descriptor_set() {
+        let fixture = format!("{}/tests/fixtures/echo.fds.bin", env!("CARGO_MANIFEST_DIR"));
+        let out = tempfile::tempdir().unwrap();
+
+        Config::new()
+            .descriptor_set(&fixture)
+            .files(&["echo.proto"])
+            .out_dir(out.path())
+            .file_descriptor_set_out("reflection/sub/echo.fds.bin")
+            .compile()
+            .unwrap();
+
+        assert!(out.path().join("reflection/sub/echo.fds.bin").exists());
     }
 
     /// End-to-end: precompiled descriptor set → generated Rust in a tempdir.
