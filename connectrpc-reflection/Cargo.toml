@@ -1,0 +1,35 @@
+[package]
+name = "connectrpc-reflection"
+version = "0.6.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "gRPC server reflection for connectrpc (wire-compatible with grpc.reflection.v1)"
+keywords = ["connectrpc", "grpc", "reflection", "rpc"]
+categories = ["network-programming", "web-programming::http-server"]
+
+[dependencies]
+# `client` is enabled so the generated client paths compile and downstream
+# tests/probes can build a `ServerReflectionClient` from `wire::`.
+connectrpc = { path = "../connectrpc", version = "0.6", features = ["server", "client"] }
+buffa = { workspace = true }
+buffa-descriptor = "0.6"
+# Pulled in by the generated proto module rather than handwritten code:
+#   - serde + serde_json: generated message types derive Serialize/Deserialize
+#     and the Connect JSON codec needs serde_json to be reachable.
+#   - http-body: the generated `*Client` has a where-clause referring to
+#     `::http_body::Body`.
+serde = { workspace = true }
+serde_json = { workspace = true }
+http-body = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+futures = { workspace = true }
+
+[dev-dependencies]
+connectrpc = { path = "../connectrpc", features = ["axum", "client", "server"] }
+tokio = { workspace = true, features = ["full"] }
+axum = { workspace = true, features = ["tokio", "http1"] }
+
+[lints]
+workspace = true

@@ -371,6 +371,14 @@ tasks:
     cmds:
       - python3 benches/charts/generate.py
 
+  connectrpc-reflection:generate:
+    desc: Regenerate connectrpc-reflection Rust code + FDS binaries from vendored protos
+    dir: "{{.ROOT_DIR}}/connectrpc-reflection"
+    cmds:
+      - buf generate
+      - protoc --include_imports -I proto --descriptor_set_out=proto/grpc/reflection/v1/reflection.fds.bin proto/grpc/reflection/v1/reflection.proto
+      - protoc --include_imports -I proto --descriptor_set_out=proto/grpc/reflection/v1alpha/reflection.fds.bin proto/grpc/reflection/v1alpha/reflection.proto
+
   generate:all:
     desc: Regenerate all checked-in Rust code from protos
     cmds:
@@ -381,6 +389,7 @@ tasks:
       - task: conformance:generate
       - task: bench:generate
       - task: connectrpc-health:generate
+      - task: connectrpc-reflection:generate
 
 
   # ===========================================================================
