@@ -7,11 +7,29 @@
 //! Conceptually modeled on [`connectrpc.com/grpcreflect`] (Go) and
 //! [`tonic-reflection`] (Rust). The user is responsible for handing
 //! the service a serialized `FileDescriptorSet` covering every proto
-//! they want exposed — there is no Rust equivalent to Go's
-//! `protoregistry.GlobalFiles` auto-registration. Use
-//! [`connectrpc_build::Config::file_descriptor_set_out`][cfg_fds] to emit
-//! the bytes at build time and [`include_file_descriptor_set!`] (re-
-//! exported from `connectrpc`) to embed them.
+//! they want exposed. Use
+//! [`connectrpc_build::Config::file_descriptor_set_out`][cfg_fds] to
+//! emit the bytes at build time and [`include_file_descriptor_set!`]
+//! (re-exported from `connectrpc`) to embed them.
+//!
+//! # Why explicit registration?
+//!
+//! The Go ecosystem's `connectrpc.com/grpcreflect` is unusually
+//! small because it leans on `protoregistry.GlobalFiles`, a process-
+//! global descriptor registry that the protobuf-go runtime populates
+//! via `init()` functions baked into every generated `.pb.go` file.
+//! Users pass only service *names*; the FDP bytes come from the
+//! registry as a side-effect of linking the generated package.
+//!
+//! Rust has no equivalent. No `init()`, no stable cross-platform
+//! self-registration: `inventory` / `linkme` / `ctor` get close but
+//! are fragile across compilers, linker flags, and dynamic-library
+//! boundaries — not the kind of mechanism a published library should
+//! depend on. So we follow [`tonic-reflection`]'s shape: the user
+//! explicitly hands the service the bytes their build produced. The
+//! cost is two extra lines compared to Go (one `build.rs` setter,
+//! one `include_file_descriptor_set!` call); everything else is
+//! kept ergonomic.
 //!
 //! # Quick start
 //!
